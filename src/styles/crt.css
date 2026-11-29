@@ -429,6 +429,12 @@
   font-size: 0.9em;
 }
 
+.modal__detail {
+  color: var(--muted, #1a661a);
+  margin: -6px 0 12px;
+  font-size: 0.9em;
+}
+
 .modal__body {
   display: flex;
   gap: 8px;
@@ -1562,6 +1568,10 @@
   font-size: 1.05em;
   margin: 4px 0 6px;
   text-shadow: 0 0 10px currentColor;
+}
+.failure-popup--ok .modal__header,
+.failure-popup--ok .failure-popup__msg {
+  color: var(--accent, #88ff88);
 }
 .failure-popup__hint {
   color: var(--muted, #1a661a);

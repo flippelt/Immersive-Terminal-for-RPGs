@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import { makeT } from '../i18n/ui.js'
 
 // Generic CRT dialog: a titled, labeled input. Used by both the decrypt
-// password prompt and the crack roll-check prompt.
+// password prompt and the crack roll-check prompt. `detail` is an optional
+// line under the title (e.g. the roll a rules profile asks for).
 export default function InputModal({
   title,
+  detail,
   label,
   inputType = 'text',
   hint,
@@ -40,6 +42,7 @@ export default function InputModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal__header">{title}</div>
+        {detail && <div className="modal__detail">{detail}</div>}
         <div className="modal__body">
           <span className="modal__label">{label}</span>
           <input
