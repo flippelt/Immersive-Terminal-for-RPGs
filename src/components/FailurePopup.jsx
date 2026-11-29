@@ -7,10 +7,13 @@ import { useEscapeKey } from '../hooks/useEscapeKey.js'
 // Esc, OK, or backdrop click. The important contract: any side effects tied
 // to the failure (e.g. trace time penalty, history-line push) must wait for
 // onClose so the player isn't punished while still reading the message.
+// `tone="ok"` reuses it for a success worth stopping on (e.g. a firewall
+// evaded), drawn in the accent color instead of the error one.
 export default function FailurePopup({
   title,
   message,
   hint,
+  tone = 'error',
   t = makeT('en'),
   onClose
 }) {
@@ -25,7 +28,7 @@ export default function FailurePopup({
   return (
     <div className="modal-overlay" role="presentation" onClick={onClose}>
       <div
-        className="modal failure-popup"
+        className={`modal failure-popup${tone === 'ok' ? ' failure-popup--ok' : ''}`}
         role="alertdialog"
         aria-modal="true"
         aria-label={headerTitle}

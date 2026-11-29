@@ -173,3 +173,53 @@ describe('Terminal smoke', () => {
     expect(screen.getByRole('dialog', { name: 'cipher minigame' })).toBeTruthy()
   })
 })
+
+describe('Terminal firewalls and roll details', () => {
+  const fwTheme = (effect = 'lockout') => testTheme({
+    files: {
+      '/vault.dat': `---\nlocked: true\npassword: KEY\ncrackDC: 12\ncrackTime: 200\ncrackLabel: Intelligence — Bypass\nfirewall: Authorization Policy\nsaveDC: 12\nsaveLabel: Intelligence saving throw\nfirewallEffect: ${effect}\n---\nvault loot`
+    }
+  })
+  const enter = (label, value) => {
+    const input = screen.getByLabelText(label)
+    fireEvent.change(input, { target: { value } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+  }
+
+  it('asks for the save first, then the crack roll with its label', async () => {
+    await mount(fwTheme())
+    typeCommand('crack vault.dat')
+    await drain()
+    expect(screen.getByRole('dialog', { name: 'FIREWALL // /vault.dat' })).toBeTruthy()
+    expect(screen.getByText('Authorization Policy — Intelligence saving throw')).toBeTruthy()
+    enter(/save/i, '12')
+    await drain()
+    const popup = screen.getByRole('alertdialog', { name: 'FIREWALL // Authorization Policy' })
+    expect(popup.className).toContain('failure-popup--ok')
+    expect(screen.getByText(/FIREWALL EVADED/)).toBeTruthy()
+    expect(screen.queryByRole('dialog', { name: 'CRACK // /vault.dat' })).toBeNull()
+    fireEvent.click(screen.getByText(/^ok$/i))
+    await drain()
+    expect(screen.getByRole('dialog', { name: 'CRACK // /vault.dat' })).toBeTruthy()
+    expect(screen.getByText('Intelligence — Bypass')).toBeTruthy()
+    enter(/roll/i, '15')
+    await drain()
+    expect(screen.getByText('vault loot')).toBeTruthy()
+  })
+
+  it('a failed save fails the attack and applies a lockout', async () => {
+    await mount(fwTheme('lockout'))
+    typeCommand('crack vault.dat')
+    await drain()
+    enter(/save/i, '3')
+    await drain()
+    expect(screen.getAllByText(/FIREWALL TRIGGERED/).length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByText(/^ok$/i))
+    await drain()
+    expect(screen.queryByRole('dialog', { name: 'CRACK // /vault.dat' })).toBeNull()
+    typeCommand('crack vault.dat')
+    await drain()
+    expect(screen.getAllByText(/brute-force locked out/i).length).toBeGreaterThan(0)
+  })
+})
+

@@ -27,8 +27,29 @@ import {
   complete,
   effTracer,
   scanTier,
-  pickWord
+  pickWord,
+  firewallName,
+  firewallEffect
 } from 'rpgterm-engine'
+
+const MODAL_TITLES = {
+  crack: 'modal.title.crack',
+  check: 'modal.title.scan',
+  firewall: 'modal.title.firewall',
+  decrypt: 'modal.title.decrypt'
+}
+
+// The line under a roll prompt's title: the roll a rules profile asks for
+// (and, for a firewall, its name), plus the DC in GM mode.
+function modalDetail({ kind, node }, gm) {
+  const [label, dc] = {
+    crack: [node.crackLabel, node.crackDC],
+    check: [node.checkLabel, node.checkDC],
+    firewall: [[firewallName(node), node.saveLabel].filter(Boolean).join(' — '), node.saveDC]
+  }[kind] ?? []
+  const parts = [label, gm && dc != null ? `DC ${dc}` : null].filter(Boolean)
+  return parts.length ? parts.join(' · ') : null
+}
 import { makeT } from '../i18n/ui.js'
 import {
   playBeep,
@@ -95,8 +116,10 @@ export default function Terminal({
   const [cmdHistory, setCmdHistory] = useState([])
   const [bootSeq, setBootSeq] = useState(0)
   const [unlocked, setUnlocked] = useState(() => new Set())
-  const [modal, setModal] = useState(null) // { kind:'decrypt'|'crack', path, node }
+  const [modal, setModal] = useState(null) // { kind:'decrypt'|'crack'|'check'|'firewall', path, node }
   const [crackAttempts, setCrackAttempts] = useState(() => new Map())
+  // Paths whose firewall the player has beaten (saved against) this session.
+  const [firewallPassed, setFirewallPassed] = useState(() => new Set())
   const [authed, setAuthed] = useState(true)
   const [loginTries, setLoginTries] = useState(0)
   const [selfDestruct, setSelfDestruct] = useState(null)
@@ -145,6 +168,7 @@ export default function Terminal({
     setUnlocked(loadProgress(theme))
     setModal(null)
     setCrackAttempts(new Map())
+    setFirewallPassed(new Set())
     setSelfDestruct(null)
     setTracerEndsAt(null)
     setTracerTotal(null)
@@ -342,6 +366,10 @@ export default function Terminal({
 
   const openCheckPrompt = useCallback((path, node) => {
     setModal({ kind: 'check', path, node })
+  }, [])
+
+  const openFirewallPrompt = useCallback((path, node) => {
+    setModal({ kind: 'firewall', path, node })
   }, [])
 
   const openDecryptGame = useCallback(
@@ -546,6 +574,75 @@ export default function Terminal({
         push([...lines, { text: '', instant: true }])
         return
       }
+      if (kind === 'firewall') {
+        // Saving throw against the firewall guarding the file. A success
+        // beats it for the session and carries on with the attack; a failure
+        // makes the attack fail and applies the firewall's effect (deferred
+        // to the popup's close, like the other penalties).
+        const roll = parseInt(value, 10)
+        if (!Number.isFinite(roll)) {
+          push([{ text: tRef.current('firewall.enternum'), type: 'err' }, { text: '', instant: true }])
+          return
+        }
+        const dcNote = gmMode ? ` (DC ${node.saveDC})` : ''
+        const name = firewallName(node)
+        if (roll >= node.saveDC) {
+          // Evaded: a popup the player can't miss, then the attack carries on
+          // once it's dismissed.
+          setFirewallPassed((s) => new Set(s).add(path))
+          const savedMsg = tRef.current('firewall.saved', { roll, dc: dcNote })
+          const passedMsg = tRef.current('firewall.passed', { name })
+          showFailure({
+            tone: 'ok',
+            title: `${tRef.current('modal.title.firewall')} // ${name}`,
+            message: savedMsg,
+            hint: passedMsg,
+            onClose: () => {
+              const record = [{ text: savedMsg, type: 'ok' }, { text: passedMsg, type: 'muted' }]
+              if (node.crackDC != null) {
+                push([...record, { text: '', instant: true }])
+                openCrackPrompt(path, node)
+                return
+              }
+              const onUnlock = (p) => { unlock(p); openFileViewer(p, node) }
+              push([
+                ...record,
+                ...buildCrackLines(theme, path, node, onUnlock, theme.filesystem, tRef.current),
+                { text: '', instant: true }
+              ])
+            }
+          })
+          return
+        }
+        const effect = firewallEffect(node)
+        const failedMsg = tRef.current('firewall.failed', { roll, dc: dcNote })
+        const effectMsg = node.firewallMessage ?? tRef.current(`firewall.effect.${effect}`, { name })
+        showFailure({
+          title: `${tRef.current('modal.title.firewall')} // ${name}`,
+          message: failedMsg,
+          hint: effectMsg,
+          onClose: () => {
+            if (effect === 'lockout') {
+              setCrackAttempts((m) => new Map(m).set(path, node.crackAttempts ?? 3))
+            }
+            const tr = themeRef.current.tracer
+            if (effect === 'trace' && tr) {
+              const eff = effTracer(tr, node, scanReductionsRef.current.get(path) ?? 0)
+              setTracerEndsAt((prev) => {
+                if (prev != null) return prev
+                setTracerTotal(eff.seconds)
+                return Date.now() + eff.seconds * 1000
+              })
+            }
+            push([
+              { text: failedMsg, type: 'err' },
+              { text: effectMsg, type: 'err' },
+              { text: '', instant: true }
+            ])
+          }
+        })
+        return
+      }
       if (kind === 'check') {
         // Scan roll: quality scales with the margin vs checkDC.
         const roll = parseInt(value, 10)
@@ -673,6 +770,8 @@ export default function Terminal({
         openPasswordPrompt,
         openCrackPrompt,
         openCheckPrompt,
+        openFirewallPrompt,
+        firewallPassed,
         openDecryptGame,
         openSelfDestruct,
         tripTracer,
@@ -730,7 +829,7 @@ export default function Terminal({
       // pad with a blank line so the next prompt isn't stuck against output.
       if (!fail) push([{ text: '', instant: true }])
     },
-    [theme, themes, cwd, push, clear, reboot, switchTheme, switchDevice, unlocked, unlock, resetProgress, openPasswordPrompt, openCrackPrompt, openCheckPrompt, openDecryptGame, openSelfDestruct, tripTracer, flagRescan, evadeTracer, resolveDecryptTarget, lang, checkResults, crackAttempts, gmMode, onToggleGm, onSwitchScenario, onLoadScenarioUrl, onOpenScenarioPaste, onShareScenario, openFileViewer, showFailureFromDirective]
+    [theme, themes, cwd, push, clear, reboot, switchTheme, switchDevice, unlocked, unlock, resetProgress, openPasswordPrompt, openCrackPrompt, openCheckPrompt, openFirewallPrompt, firewallPassed, openDecryptGame, openSelfDestruct, tripTracer, flagRescan, evadeTracer, resolveDecryptTarget, lang, checkResults, crackAttempts, gmMode, onToggleGm, onSwitchScenario, onLoadScenarioUrl, onOpenScenarioPaste, onShareScenario, openFileViewer, showFailureFromDirective]
   )
 
   const inputReady = animIdx >= history.length
@@ -790,8 +889,9 @@ export default function Terminal({
       )}
       {modal && (
         <InputModal
-          title={`${modal.kind === 'crack' ? tRef.current('modal.title.crack') : modal.kind === 'check' ? tRef.current('modal.title.scan') : tRef.current('modal.title.decrypt')} // ${modal.path}`}
-          label={modal.kind === 'decrypt' ? tRef.current('modal.label.key') : tRef.current('modal.label.roll')}
+          title={`${tRef.current(MODAL_TITLES[modal.kind] ?? 'modal.title.decrypt')} // ${modal.path}`}
+          detail={modalDetail(modal, gmMode)}
+          label={modal.kind === 'decrypt' ? tRef.current('modal.label.key') : modal.kind === 'firewall' ? tRef.current('modal.label.save') : tRef.current('modal.label.roll')}
           inputType={modal.kind === 'decrypt' ? 'text' : 'number'}
           t={tRef.current}
           onSubmit={handleModalSubmit}
@@ -899,6 +999,7 @@ export default function Terminal({
       {failurePopup && (
         <FailurePopup
           title={failurePopup.title}
+          tone={failurePopup.tone}
           message={failurePopup.message}
           hint={failurePopup.hint}
           t={tRef.current}
